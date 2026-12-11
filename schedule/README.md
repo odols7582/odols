@@ -11,7 +11,7 @@
 | 동기화 | Firestore 실시간 구독. 인트라넷 사본이 갱신되면 새로고침 없이 반영됩니다. 오프라인 캐시 지원. |
 | 폰트 | Pretendard (패키지 자체 포함) |
 
-현재 알림(푸시)은 없습니다. 필요하면 FCM으로 추가할 수 있습니다.
+현재 알림(푸시)은 없습니다. 필요하면 FCM으로 추가할 수 있습니다. 비밀번호는 앱 안에서 직접 바꿀 수 있습니다(현재 비밀번호로 다시 인증).
 
 ## 인트라넷 → 앱 사본 규격 (`intranet/{인트라넷 일정 id}`)
 
@@ -55,7 +55,7 @@ npm run test:rules           # 보안 규칙 시험 (에뮬레이터 필요)
 1. **프로젝트 생성**: `firebase projects:create <프로젝트ID> --display-name "Schedule"` (표시 이름은 영문. 한글은 오류가 납니다). 인트라넷·가계부 프로젝트와 분리합니다.
 2. **Firestore 먼저 생성**: `firebase firestore:databases:create "(default)" --location asia-northeast3 --project <프로젝트ID>`
 3. **Authentication**: 이메일/비밀번호 로그인을 켭니다. 콘솔 → Authentication → 설정 → 사용자 작업에서 **가입 허용을 끕니다**(CLI로는 불가).
-4. **사용자 2명 생성**: 비밀번호 없이 만들고 비밀번호 재설정 메일로 각자 정하게 합니다.
+4. **사용자 2명 생성**: 실제 메일이 있으면 비밀번호 없이 만들고 재설정 메일로 각자 정하게 합니다. 메일이 가지 않는 주소를 아이디로 쓴 경우에는 초기 비밀번호를 전달하고, 첫 로그인 후 앱의 **「비밀번호 변경」** 으로 각자 바꾸게 합니다(이 경우 비밀번호를 잊으면 콘솔에서만 재설정할 수 있습니다).
 5. **허용 목록**: Firestore에 `members/{사용자 uid}` 문서를 2개 만들고 필드 `name`(표시 이름)을 넣습니다. **이 문서가 없는 계정은 사용할 수 없습니다.**
 6. **웹 앱 설정**: `firebase apps:create web "Schedule Web" --project <프로젝트ID>` → `firebase apps:sdkconfig web <앱ID> --project <프로젝트ID>` 의 값을 `.env.local` 에 입력합니다.
 7. **프로젝트 ID**: `.firebaserc` 의 자리표시자를 프로젝트 ID로 **로컬에서만** 바꿉니다. 이 저장소는 공개이므로 변경분을 커밋하지 않습니다(`git update-index --skip-worktree .firebaserc` 로 실수 커밋을 막을 수 있습니다).

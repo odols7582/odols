@@ -1,6 +1,8 @@
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './style.css'
-import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth'
+import {
+  signInWithEmailAndPassword, onAuthStateChanged, signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword,
+} from 'firebase/auth'
 import {
   doc, getDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp,
 } from 'firebase/firestore'
@@ -122,6 +124,7 @@ function mainScreen() {
     <div class="who">
       ${state.online ? '' : '<span class="chip warn">오프라인</span>'}
       <span class="muted small">${esc(state.profile.name)}</span>
+      <button class="btn small" data-act="password">비밀번호 변경</button>
       <button class="btn small" data-act="logout">로그아웃</button>
     </div>
   </header>
@@ -253,6 +256,46 @@ function openForm(key) {
     </form>`)
 }
 
+function openPasswordForm() {
+  openModal(`
+    <form id="pwform" novalidate>
+      <div class="sheet-h"><h2>비밀번호 변경</h2><button type="button" class="icon" data-act="close" aria-label="닫기">✕</button></div>
+      <input type="email" name="username" autocomplete="username" value="${esc(state.user.email)}" readonly hidden />
+      <label>현재 비밀번호<input name="current" type="password" autocomplete="current-password" required /></label>
+      <label>새 비밀번호 (8자 이상)<input name="next" type="password" autocomplete="new-password" required minlength="8" /></label>
+      <label>새 비밀번호 확인<input name="confirm" type="password" autocomplete="new-password" required /></label>
+      <p class="err" id="formerr" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="btn" data-act="close">취소</button>
+        <button class="btn primary">변경</button>
+      </div>
+    </form>`)
+}
+
+async function changePassword(form) {
+  const err = (m) => { form.querySelector('#formerr').textContent = m }
+  const { current, next, confirm: again } = Object.fromEntries(new FormData(form))
+  if (!current) return err('현재 비밀번호를 입력하십시오.')
+  if (String(next).length < 8) return err('새 비밀번호는 8자 이상이어야 합니다.')
+  if (next !== again) return err('새 비밀번호 확인이 일치하지 않습니다.')
+  if (next === current) return err('현재 비밀번호와 다른 비밀번호를 입력하십시오.')
+  const btn = form.querySelector('button.primary')
+  btn.disabled = true
+  try {
+    // 변경 전에 현재 비밀번호로 다시 인증한다 (오래된 로그인으로는 변경할 수 없음)
+    await reauthenticateWithCredential(state.user, EmailAuthProvider.credential(state.user.email, String(current)))
+    await updatePassword(state.user, String(next))
+    closeModal()
+    toast('비밀번호를 변경했습니다.')
+  } catch (e) {
+    btn.disabled = false
+    err(['auth/invalid-credential', 'auth/wrong-password'].includes(e.code) ? '현재 비밀번호가 올바르지 않습니다.'
+      : e.code === 'auth/weak-password' ? '더 안전한 비밀번호를 입력하십시오.'
+      : e.code === 'auth/too-many-requests' ? '시도 횟수가 많습니다. 잠시 후 다시 시도하십시오.'
+      : '비밀번호를 변경하지 못했습니다. 연결을 확인하십시오.')
+  }
+}
+
 // ── 저장 / 삭제 ──
 function readForm(form) {
   const v = new FormData(form)
@@ -320,6 +363,7 @@ document.addEventListener('click', (ev) => {
     case 'new': return openForm()
     case 'edit': return openForm(t.dataset.key)
     case 'delete': return removeEvent(t.dataset.key)
+    case 'password': return openPasswordForm()
     case 'logout': return signOut(auth)
   }
   if (t.classList.contains('item')) return openDetail(t.dataset.key, t.dataset.day)
@@ -334,6 +378,7 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('submit', async (ev) => {
   ev.preventDefault()
   if (ev.target.id === 'evform') return saveEvent(ev.target)
+  if (ev.target.id === 'pwform') return changePassword(ev.target)
   if (ev.target.id === 'login') {
     const v = new FormData(ev.target)
     const email = String(v.get('email')).trim()
