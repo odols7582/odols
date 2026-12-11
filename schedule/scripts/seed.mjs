@@ -1,54 +1,30 @@
 // 로컬 에뮬레이터 시험 데이터 (운영과 무관). 사용: npm run emulators → npm run seed
 // 이름·제목은 모두 가칭입니다.
-const AUTH = 'http://127.0.0.1:9099', FS = 'http://127.0.0.1:8080', PROJECT = 'demo-eeumdot'
-const base = `${FS}/v1/projects/${PROJECT}/databases/(default)/documents`
-const H = { 'Content-Type': 'application/json', Authorization: 'Bearer owner' } // 에뮬레이터에서 규칙 우회
+import { signUp, adminPut, todayKST, add } from './emu.mjs'
 
-const val = (v) =>
-  typeof v === 'string' ? { stringValue: v }
-  : typeof v === 'boolean' ? { booleanValue: v }
-  : Number.isInteger(v) ? { integerValue: String(v) }
-  : typeof v === 'number' ? { doubleValue: v }
-  : v instanceof Date ? { timestampValue: v.toISOString() }
-  : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, val(x)])) } }
-const body = (o) => JSON.stringify({ fields: Object.fromEntries(Object.entries(o).map(([k, x]) => [k, val(x)])) })
+const today = todayKST()
+const alice = await signUp('alice@example.test', 'test1234') // 사용자 1 (인트라넷 직원 역할)
+const bob = await signUp('bob@example.test', 'test1234')     // 사용자 2
+await signUp('eve@example.test', 'test1234')                 // 사용 등록되지 않은 계정 (members 문서 없음)
+await adminPut('members', { name: '김가칭' }, alice.uid)
+await adminPut('members', { name: '이가칭' }, bob.uid)
 
-async function signUp(email, password) {
-  const r = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }),
-  })
-  const j = await r.json()
-  if (!j.localId) throw new Error(`signUp 실패: ${JSON.stringify(j)}`)
-  return j.localId
-}
-const put = (path, o) => fetch(`${base}/${path}`, { method: 'PATCH', headers: H, body: body(o) }).then((r) => r.ok || Promise.reject(new Error(r.status)))
-
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date())
-const add = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
-
-const alice = await signUp('alice@example.test', 'test1234')
-const bob = await signUp('bob@example.test', 'test1234')
-const eve = await signUp('eve@example.test', 'test1234') // 비활성 직원
-await put(`users/${alice}`, { name: '김가칭', email: 'alice@example.test', role: 'sales', active: true })
-await put(`users/${bob}`, { name: '이가칭', email: 'bob@example.test', role: 'sales', active: true })
-await put(`users/${eve}`, { name: '박가칭', email: 'eve@example.test', role: 'sales', active: false })
-
-const ev = (o) => ({
-  title: '', category: '개인', date: today, endDate: today, allDay: false, time: '10:00', endTime: '', location: '', memo: '',
-  merchantId: '', merchantName: '', ownerUid: alice, ownerName: '김가칭', remind: -1, remindAt: 0, notified: false,
-  repeat: '', repeatUntil: '', repeatAt: 0, createdBy: alice, createdAt: new Date(), updatedAt: new Date(), ...o,
+const mine = (o) => ({
+  title: '', date: today, endDate: today, allDay: false, time: '10:00', endTime: '', location: '', memo: '',
+  repeat: '', repeatUntil: '', createdBy: alice.uid, createdByName: '김가칭', createdAt: new Date(), updatedAt: new Date(), ...o,
 })
-const events = [
-  ev({ title: '주간 회의', category: '업무', ownerUid: bob, ownerName: '이가칭', createdBy: bob, time: '09:30', endTime: '10:30', location: '3층 회의실', repeat: 'week', date: add(today, -14), endDate: add(today, -14) }),
-  ev({ title: '거래처 방문(가칭 A상사)', category: '업무', ownerUid: bob, ownerName: '이가칭', createdBy: bob, time: '14:00', endTime: '15:30', date: add(today, 1), endDate: add(today, 1) }),
-  ev({ title: '전사 워크숍', category: '업무', ownerUid: bob, ownerName: '이가칭', createdBy: bob, allDay: true, time: '', date: add(today, 2), endDate: add(today, 4) }),
-  ev({ title: '치과 예약', time: '18:30', endTime: '19:30', location: '가칭치과', remind: 30, remindAt: Date.parse(`${today}T18:00:00+09:00`) }),
-  ev({ title: '월간 마감 점검', repeat: 'month', date: add(today, -40), endDate: add(today, -40) }),
-  ev({ title: '[메모] 가칭 B거래처 통화', time: '16:00', date: add(today, 1), endDate: add(today, 1) }),
-  ev({ title: '이가칭의 개인 일정(보이면 안 됨)', ownerUid: bob, ownerName: '이가칭', createdBy: bob, time: '11:00' }),
-]
-for (const e of events) {
-  const r = await fetch(`${base}/events`, { method: 'POST', headers: H, body: body(e) })
-  if (!r.ok) throw new Error(`events 시드 실패 ${r.status}`)
-}
-console.log('시드 완료: alice@example.test / bob@example.test / eve@example.test(비활성), 비밀번호 test1234')
+await adminPut('events', mine({ title: '저녁 약속', time: '19:00', endTime: '21:00', location: '가칭식당' }))
+await adminPut('events', mine({ title: '주말 장보기', createdBy: bob.uid, createdByName: '이가칭', allDay: true, time: '', date: add(today, 1), endDate: add(today, 1) }))
+await adminPut('events', mine({ title: '가족 여행', allDay: true, time: '', date: add(today, 3), endDate: add(today, 5) }))
+await adminPut('events', mine({ title: '월세 이체', allDay: true, time: '', date: add(today, -20), endDate: add(today, -20), repeat: 'month' }))
+
+// 인트라넷이 보내 주는 읽기 전용 사본 (서버가 Admin 권한으로 씀). 허용 필드만 포함
+const mirror = (o) => ({
+  title: '', category: '업무', date: today, endDate: today, allDay: false, time: '10:00', endTime: '', location: '',
+  repeat: '', repeatUntil: '', syncedAt: new Date(), ...o,
+})
+await adminPut('intranet', mirror({ title: '주간 회의', time: '09:30', endTime: '10:30', location: '3층 회의실', repeat: 'week', date: add(today, -14), endDate: add(today, -14) }), 'ev_weekly')
+await adminPut('intranet', mirror({ title: '거래처 방문', time: '14:00', endTime: '15:30', date: add(today, 1), endDate: add(today, 1), location: '외부' }), 'ev_visit')
+await adminPut('intranet', mirror({ title: '전사 워크숍', allDay: true, time: '', date: add(today, 2), endDate: add(today, 4) }), 'ev_workshop')
+await adminPut('intranet', mirror({ title: '치과 예약', category: '개인', time: '18:30', endTime: '19:30', location: '가칭치과' }), 'ev_dentist')
+console.log('시드 완료: alice@example.test(김가칭) / bob@example.test(이가칭) / eve@example.test(미등록), 비밀번호 test1234')

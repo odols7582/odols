@@ -1,5 +1,5 @@
 // 인트라넷 src/schedule/scheduleLogic.ts 를 그대로 이식한 반복 회차 계산 (타입만 제거).
-// 웹앱은 반복 일정을 등록하지 않고, 기존 반복 일정을 펼쳐서 보여주기만 한다.
+// 인트라넷 사본과 웹앱 자체 일정이 같은 규칙으로 펼쳐진다.
 // 그 달에 없는 날(31일, 2월 29일)은 그 달 마지막 날로 이동한다 (RFC 5545 RRULE 과 다름).
 
 const pad2 = (n) => String(n).padStart(2, '0')
@@ -66,23 +66,12 @@ export const ymdOf = (y, m, d) => `${y}-${pad2(m)}-${pad2(d)}`
 export const weekdayOf = (ymd) => new Date(utc(ymd)).getUTCDay()
 export const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate()
 
-// 알림 시각(ms). 인트라넷 remindAtOf 와 동일: 시각이 없거나 종일이면 09:00 기준
-export const remindAtOf = ({ date, time, allDay, remind }) =>
-  remind < 0 ? 0 : Date.parse(`${date}T${allDay || !time ? '09:00' : time}:00+09:00`) - remind * 60000
+// 한 번의 길이(일)가 이 값보다 짧아야 회차끼리 겹치지 않는다 (인트라넷과 동일)
+export const REPEAT_SPAN_LIMIT = { week: 7, month: 28, year: 365 }
+export const REPEAT_LABEL = { week: '매주', month: '매월', year: '매년' }
 
-export const REMIND_TIMED = [
-  [-1, '없음'], [0, '정시'], [10, '10분 전'], [30, '30분 전'], [60, '1시간 전'], [180, '3시간 전'], [1440, '하루 전'],
-]
-export const REMIND_ALLDAY = [[-1, '없음'], [0, '당일 09:00'], [1440, '전날 09:00']]
-
-// 웹앱에서 수정·삭제할 수 있는 일정인가? 아니면 이유를 돌려준다
-export function lockReason(e, uid) {
-  if (e.category !== '개인') return '업무 일정은 인트라넷에서만 수정할 수 있습니다.'
-  if (e.ownerUid !== uid) return '본인 일정이 아닙니다.'
-  if (e.repeat) return '반복 일정은 인트라넷에서만 수정할 수 있습니다.'
-  if (/^\[(메모|체크리스트)\]/.test(e.title)) return '메모·체크리스트와 연결된 일정은 인트라넷에서만 수정할 수 있습니다.'
-  return ''
-}
+// 인트라넷 사본은 읽기 전용, 웹앱 자체 일정은 두 사용자가 모두 수정할 수 있다. 수정 불가 이유를 돌려준다
+export const lockReason = (e) => (e.source === 'intranet' ? '인트라넷 일정은 인트라넷에서만 수정할 수 있습니다.' : '')
 
 // 입력값 검사. 문제가 있으면 안내 문구를 돌려준다 (firestore.rules okEvent 와 같은 조건)
 export function validate(f) {
@@ -94,6 +83,11 @@ export function validate(f) {
   if (!f.allDay) {
     if (!f.time) return '시작 시각을 입력하십시오.'
     if (f.endTime && f.endDate === f.date && f.endTime <= f.time) return '종료 시각은 시작 시각보다 늦어야 합니다.'
+  }
+  if (f.repeat) {
+    if (daysBetween(f.date, f.endDate) + 1 >= REPEAT_SPAN_LIMIT[f.repeat])
+      return `${REPEAT_LABEL[f.repeat]} 반복 일정은 하루 길이가 ${REPEAT_SPAN_LIMIT[f.repeat] - 1}일 이하여야 합니다.`
+    if (f.repeatUntil && f.repeatUntil < f.date) return '반복 종료일은 시작일 이후여야 합니다.'
   }
   return ''
 }

@@ -2,13 +2,11 @@ import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './style.css'
 import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth'
 import {
-  doc, getDoc, collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp,
+  doc, getDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp,
 } from 'firebase/firestore'
 import { auth, db, configMissing, USE_EMULATOR } from './firebase.js'
-import { logAccess, logLoginFail, logActivity } from './audit.js'
 import {
-  addDays, eventsOn, viewOn, todayKST, ymdOf, weekdayOf, daysInMonth, remindAtOf, lockReason, validate,
-  REMIND_TIMED, REMIND_ALLDAY,
+  addDays, eventsOn, viewOn, todayKST, ymdOf, weekdayOf, daysInMonth, lockReason, validate, REPEAT_LABEL,
 } from './logic.js'
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토']
@@ -19,16 +17,17 @@ const $toast = document.getElementById('toast')
 const today = todayKST()
 const state = {
   ready: false, user: null, profile: null,
-  work: [], personal: [], loaded: { work: false, personal: false },
+  intranet: [], mine: [], loaded: { intranet: false, mine: false },
   y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)), selected: today,
-  show: { 업무: true, 개인: true },
+  show: { intranet: true, app: true },
   online: navigator.onLine, loginError: '', loginEmail: '', loginBusy: false, dataError: '',
 }
 let unsubs = []
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-const allEvents = () => [...state.work, ...state.personal].filter((e) => state.show[e.category])
-const cls = (e) => (e.category === '업무' ? 'work' : 'personal')
+// 인트라넷 사본(source 'intranet')과 웹앱 자체 일정(source 'app')을 한 목록으로 다룬다
+const allEvents = () => [...state.intranet, ...state.mine].filter((e) => state.show[e.source])
+const find = (key) => allEvents().find((e) => e.key === key) ?? [...state.intranet, ...state.mine].find((e) => e.key === key)
 
 function toast(msg, ms = 3200) {
   $toast.textContent = msg
@@ -38,35 +37,31 @@ function toast(msg, ms = 3200) {
 }
 
 // ── 데이터 ──
-const normalize = (d) => {
+const normalize = (d, source) => {
   const x = d.data()
   return {
-    id: d.id, title: x.title ?? '', category: x.category ?? '개인', date: x.date, endDate: x.endDate || x.date,
-    allDay: !!x.allDay, time: x.time || '', endTime: x.endTime || '', location: x.location || '', memo: x.memo || '',
-    ownerUid: x.ownerUid, ownerName: x.ownerName || '', remind: x.remind ?? -1, remindAt: x.remindAt ?? 0,
+    key: `${source}:${d.id}`, id: d.id, source, title: x.title ?? '', category: x.category || '',
+    date: x.date, endDate: x.endDate || x.date, allDay: !!x.allDay, time: x.time || '', endTime: x.endTime || '',
+    location: x.location || '', memo: x.memo || '', createdBy: x.createdBy || '', createdByName: x.createdByName || '',
     repeat: x.repeat || '', repeatUntil: x.repeatUntil || '',
   }
 }
 
 function subscribe() {
-  const uid = state.user.uid
-  // 날짜 조건 없이 구독한다: date 는 첫 회차 시작일이라 범위 조건을 걸면 반복·여러 날 일정이 빠진다 (인트라넷과 동일).
-  const queries = {
-    work: query(collection(db, 'events'), where('category', '==', '업무')),
-    personal: query(collection(db, 'events'), where('ownerUid', '==', uid), where('category', '==', '개인')),
-  }
-  unsubs = Object.entries(queries).map(([key, q]) =>
-    onSnapshot(q,
+  // 두 컬렉션 모두 작다(사용자 2명). 날짜 조건 없이 구독해 반복·여러 날 일정이 빠지지 않게 한다.
+  const sources = { intranet: 'intranet', mine: 'events' }
+  unsubs = Object.entries(sources).map(([key, name]) =>
+    onSnapshot(collection(db, name),
       (snap) => {
-        state[key] = snap.docs.map(normalize)
+        state[key] = snap.docs.map((d) => normalize(d, key === 'intranet' ? 'intranet' : 'app'))
         state.loaded[key] = true
         state.dataError = ''
         render()
       },
       (err) => {
-        console.error(key, err)
+        console.error(name, err)
         state.dataError = err.code === 'permission-denied'
-          ? '일정을 볼 권한이 없습니다. 인트라넷의 일정관리 메뉴 권한을 확인하십시오.'
+          ? '일정을 볼 권한이 없습니다. 사용 등록된 계정인지 확인하십시오.'
           : '일정을 불러오지 못했습니다. 잠시 후 다시 시도하십시오.'
         render()
       }),
@@ -75,16 +70,16 @@ function subscribe() {
 const unsubscribe = () => { unsubs.forEach((u) => u()); unsubs = [] }
 
 async function startSession(user) {
-  const snap = await getDoc(doc(db, 'users', user.uid)).catch(() => null)
-  const p = snap?.exists() ? snap.data() : null
-  if (!p || p.active === false) {
+  // members/{uid} 는 사용 허용 목록이다. 문서가 없으면 로그인해도 데이터에 접근할 수 없다.
+  const snap = await getDoc(doc(db, 'members', user.uid)).catch(() => null)
+  if (!snap?.exists()) {
     await signOut(auth)
-    state.loginError = '인트라넷 직원 계정이 아니거나 사용이 중지된 계정입니다.'
+    state.loginError = '사용 등록되지 않은 계정입니다.'
     return
   }
   state.user = user
-  state.profile = { name: p.name || user.email }
-  state.loaded = { work: false, personal: false }
+  state.profile = { name: snap.data().name || user.email }
+  state.loaded = { intranet: false, mine: false }
   subscribe()
 }
 
@@ -105,7 +100,7 @@ const configScreen = () => `
 const loginScreen = () => `
   <div class="center"><form class="card narrow" id="login">
     <h1>일정관리</h1>
-    <p class="muted">인트라넷 계정으로 로그인하십시오.</p>
+    <p class="muted">등록된 계정으로 로그인하십시오.</p>
     <label>이메일<input name="email" type="email" autocomplete="username" required value="${esc(state.loginEmail)}" ${state.loginEmail ? '' : 'autofocus'} /></label>
     <label>비밀번호<input name="password" type="password" autocomplete="current-password" required ${state.loginEmail ? 'autofocus' : ''} /></label>
     ${state.loginError ? `<p class="err" role="alert">${esc(state.loginError)}</p>` : ''}
@@ -115,7 +110,7 @@ const loginScreen = () => `
 
 function mainScreen() {
   const { y, m } = state
-  const loading = !(state.loaded.work && state.loaded.personal) && !state.dataError
+  const loading = !(state.loaded.intranet && state.loaded.mine) && !state.dataError
   return `
   <header class="top">
     <div class="nav">
@@ -131,8 +126,8 @@ function mainScreen() {
     </div>
   </header>
   <div class="filters">
-    <button class="filter work ${state.show.업무 ? 'on' : ''}" data-filter="업무" aria-pressed="${state.show.업무}"><i></i>업무</button>
-    <button class="filter personal ${state.show.개인 ? 'on' : ''}" data-filter="개인" aria-pressed="${state.show.개인}"><i></i>개인</button>
+    <button class="filter intranet ${state.show.intranet ? 'on' : ''}" data-filter="intranet" aria-pressed="${state.show.intranet}"><i></i>인트라넷</button>
+    <button class="filter app ${state.show.app ? 'on' : ''}" data-filter="app" aria-pressed="${state.show.app}"><i></i>우리 일정</button>
     ${loading ? '<span class="muted small">동기화 중…</span>' : ''}
   </div>
   ${state.dataError ? `<p class="banner err" role="alert">${esc(state.dataError)}</p>` : ''}
@@ -154,7 +149,7 @@ function monthGrid() {
     const day = addDays(start, i)
     const dow = i % 7
     const evs = eventsOn(day, list)
-    const chips = evs.slice(0, 3).map((e) => `<span class="ev ${cls(e)}">${esc(e.title)}</span>`).join('')
+    const chips = evs.slice(0, 3).map((e) => `<span class="ev ${e.source}">${esc(e.title)}</span>`).join('')
     const more = evs.length > 3 ? `<span class="more">+${evs.length - 3}</span>` : ''
     const out = day.slice(0, 7) !== first.slice(0, 7)
     cells += `<button class="cell ${out ? 'out' : ''} ${day === today ? 'today' : ''} ${day === state.selected ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}"
@@ -175,17 +170,19 @@ function timeLabel(e) {
   return e.time + (e.endTime ? ` – ${e.endTime}` : '')
 }
 
+const sourceLabel = (e) => (e.source === 'intranet' ? (e.category ? `인트라넷 ${e.category}` : '인트라넷') : '우리')
+
 function agenda() {
   const day = state.selected
   const evs = eventsOn(day, allEvents())
   const [, mm, dd] = day.split('-').map(Number)
   const items = evs.map((raw) => {
     const e = viewOn(raw, day)
-    return `<li><button class="item ${cls(e)}" data-id="${esc(e.id)}" data-day="${day}">
+    return `<li><button class="item ${e.source}" data-key="${esc(e.key)}" data-day="${day}">
       <span class="bar"></span>
       <span class="t">${esc(timeLabel(e))}</span>
       <span class="body"><b>${esc(e.title)}</b>${e.location ? `<small>${esc(e.location)}</small>` : ''}</span>
-      <span class="chip ${cls(e)}">${esc(e.category)}</span>
+      <span class="chip ${e.source}">${esc(sourceLabel(e))}</span>
     </button></li>`
   }).join('')
   return `<section class="agenda" aria-label="선택한 날의 일정">
@@ -202,42 +199,34 @@ function openModal(html) {
   $modal.querySelector('input,select,button.btn')?.focus()
 }
 
-function openDetail(id, day) {
-  const raw = [...state.work, ...state.personal].find((e) => e.id === id)
+function openDetail(key, day) {
+  const raw = find(key)
   if (!raw) return
   const e = viewOn(raw, day)
-  const lock = lockReason(raw, state.user.uid)
-  const remindText = raw.remind < 0 ? '없음' : (raw.allDay ? REMIND_ALLDAY : REMIND_TIMED).find(([v]) => v === raw.remind)?.[1] ?? `${raw.remind}분 전`
-  const rep = { week: '매주', month: '매월', year: '매년' }[raw.repeat]
+  const lock = lockReason(raw)
+  const rep = REPEAT_LABEL[raw.repeat]
   openModal(`
-    <div class="sheet-h"><span class="chip ${cls(e)}">${esc(e.category)}</span><button class="icon" data-act="close" aria-label="닫기">✕</button></div>
+    <div class="sheet-h"><span class="chip ${e.source}">${esc(sourceLabel(e))}</span><button class="icon" data-act="close" aria-label="닫기">✕</button></div>
     <h2>${esc(e.title)}</h2>
     <dl>
       <dt>일시</dt><dd>${esc(e.date)}${e.endDate !== e.date ? ` ~ ${esc(e.endDate)}` : ''} · ${e.allDay ? '종일' : esc(e.time + (e.endTime ? ` – ${e.endTime}` : ''))}${rep ? ` · ${rep} 반복${raw.repeatUntil ? ` (${esc(raw.repeatUntil)}까지)` : ''}` : ''}</dd>
       ${e.location ? `<dt>장소</dt><dd>${esc(e.location)}</dd>` : ''}
       ${e.memo ? `<dt>메모</dt><dd class="pre">${esc(e.memo)}</dd>` : ''}
-      <dt>알림</dt><dd>${esc(remindText)}</dd>
-      ${e.ownerName ? `<dt>등록</dt><dd>${esc(e.ownerName)}</dd>` : ''}
+      ${e.createdByName ? `<dt>등록</dt><dd>${esc(e.createdByName)}</dd>` : ''}
     </dl>
     ${lock ? `<p class="muted small">${esc(lock)}</p>` : `
     <div class="actions">
-      <button class="btn danger" data-act="delete" data-id="${esc(e.id)}">삭제</button>
-      <button class="btn primary" data-act="edit" data-id="${esc(e.id)}">수정</button>
+      <button class="btn danger" data-act="delete" data-key="${esc(e.key)}">삭제</button>
+      <button class="btn primary" data-act="edit" data-key="${esc(e.key)}">수정</button>
     </div>`}`)
 }
 
-function remindOptions(allDay, selected) {
-  const opts = allDay ? REMIND_ALLDAY : REMIND_TIMED
-  const val = opts.some(([v]) => v === selected) ? selected : -1
-  return opts.map(([v, l]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${l}</option>`).join('')
-}
-
-function openForm(id) {
-  const ev = id ? state.personal.find((e) => e.id === id) : null
-  const f = ev ?? { title: '', date: state.selected, endDate: state.selected, allDay: false, time: '09:00', endTime: '', location: '', memo: '', remind: -1 }
+function openForm(key) {
+  const ev = key ? state.mine.find((e) => e.key === key) : null
+  const f = ev ?? { title: '', date: state.selected, endDate: state.selected, allDay: false, time: '09:00', endTime: '', location: '', memo: '', repeat: '', repeatUntil: '' }
   openModal(`
-    <form id="evform" data-id="${esc(id || '')}" novalidate>
-      <div class="sheet-h"><h2>${ev ? '일정 수정' : '개인 일정 추가'}</h2><button type="button" class="icon" data-act="close" aria-label="닫기">✕</button></div>
+    <form id="evform" data-id="${esc(ev?.id || '')}" novalidate>
+      <div class="sheet-h"><h2>${ev ? '일정 수정' : '일정 추가'}</h2><button type="button" class="icon" data-act="close" aria-label="닫기">✕</button></div>
       <label>제목<input name="title" maxlength="100" value="${esc(f.title)}" required /></label>
       <label class="check"><input name="allDay" type="checkbox" ${f.allDay ? 'checked' : ''} /> 종일</label>
       <div class="row">
@@ -248,9 +237,14 @@ function openForm(id) {
         <label>종료일<input name="endDate" type="date" value="${esc(f.endDate)}" required /></label>
         <label class="t">종료 시각<input name="endTime" type="time" value="${esc(f.endTime)}" ${f.allDay ? 'disabled' : ''} /></label>
       </div>
+      <div class="row">
+        <label>반복<select name="repeat">
+          ${[['', '없음'], ['week', '매주'], ['month', '매월'], ['year', '매년']].map(([v, l]) => `<option value="${v}" ${v === f.repeat ? 'selected' : ''}>${l}</option>`).join('')}
+        </select></label>
+        <label class="t">반복 종료일<input name="repeatUntil" type="date" value="${esc(f.repeatUntil)}" ${f.repeat ? '' : 'disabled'} /></label>
+      </div>
       <label>장소<input name="location" value="${esc(f.location)}" /></label>
       <label>메모<textarea name="memo" rows="3">${esc(f.memo)}</textarea></label>
-      <label>알림<select name="remind">${remindOptions(f.allDay, f.remind)}</select></label>
       <p class="err" id="formerr" role="alert"></p>
       <div class="actions">
         <button type="button" class="btn" data-act="close">취소</button>
@@ -262,10 +256,11 @@ function openForm(id) {
 // ── 저장 / 삭제 ──
 function readForm(form) {
   const v = new FormData(form)
+  const repeat = v.get('repeat') || ''
   return {
     title: v.get('title') || '', allDay: form.allDay.checked, date: v.get('date') || '', endDate: v.get('endDate') || '',
     time: v.get('time') || '', endTime: v.get('endTime') || '', location: (v.get('location') || '').trim(),
-    memo: (v.get('memo') || '').trim(), remind: Number(v.get('remind')),
+    memo: (v.get('memo') || '').trim(), repeat, repeatUntil: repeat ? v.get('repeatUntil') || '' : '',
   }
 }
 
@@ -277,8 +272,7 @@ function saveEvent(form) {
   const fields = {
     title: f.title.trim(), date: f.date, endDate: f.endDate, allDay: f.allDay,
     time: f.allDay ? '' : f.time, endTime: f.allDay ? '' : f.endTime,
-    location: f.location, memo: f.memo, remind: f.remind,
-    remindAt: remindAtOf({ date: f.date, time: f.allDay ? '' : f.time, allDay: f.allDay, remind: f.remind }),
+    location: f.location, memo: f.memo, repeat: f.repeat, repeatUntil: f.repeatUntil,
     updatedAt: serverTimestamp(),
   }
   closeModal()
@@ -286,36 +280,24 @@ function saveEvent(form) {
   state.y = Number(f.date.slice(0, 4)); state.m = Number(f.date.slice(5, 7))
   render()
 
-  // 오프라인이면 서버 응답이 오래 걸리므로 기다리지 않고 닫는다. 결과는 알림으로 알린다.
-  if (id) {
-    const old = state.personal.find((e) => e.id === id)
-    // remindAt 이 바뀔 때만 notified 를 되돌린다 (서버가 보낸 알림 표시를 지우지 않기 위해)
-    if (!old || old.remindAt !== fields.remindAt) fields.notified = false
-    updateDoc(doc(db, 'events', id), fields)
-      .then(() => logActivity('update', id, fields.title))
-      .catch((e) => toast(failText('수정', e)))
-  } else {
-    addDoc(collection(db, 'events'), {
-      ...fields, category: '개인', merchantId: '', merchantName: '',
-      ownerUid: state.user.uid, ownerName: state.profile.name, createdBy: state.user.uid,
-      notified: false, repeat: '', repeatUntil: '', repeatAt: 0, createdAt: serverTimestamp(),
-    })
-      .then((ref) => logActivity('create', ref.id, fields.title))
-      .catch((e) => toast(failText('등록', e)))
-  }
+  // 오프라인이면 서버 응답이 오래 걸리므로 기다리지 않고 닫는다. 실패는 알림으로 알린다.
+  const write = id
+    ? updateDoc(doc(db, 'events', id), fields)
+    : addDoc(collection(db, 'events'), {
+        ...fields, createdBy: state.user.uid, createdByName: state.profile.name, createdAt: serverTimestamp(),
+      })
+  write.catch((e) => toast(failText(id ? '수정' : '등록', e)))
 }
 
 const failText = (what, e) =>
   e?.code === 'permission-denied' ? `${what}할 권한이 없습니다.` : `${what}하지 못했습니다. 연결을 확인하십시오.`
 
-function removeEvent(id) {
-  const e = state.personal.find((x) => x.id === id)
-  if (!e || lockReason(e, state.user.uid)) return
+function removeEvent(key) {
+  const e = state.mine.find((x) => x.key === key)
+  if (!e) return
   if (!confirm(`"${e.title}" 일정을 삭제하시겠습니까?`)) return
   closeModal()
-  deleteDoc(doc(db, 'events', id))
-    .then(() => logActivity('delete', id, e.title))
-    .catch((err) => toast(failText('삭제', err)))
+  deleteDoc(doc(db, 'events', e.id)).catch((err) => toast(failText('삭제', err)))
 }
 
 // ── 이벤트 ──
@@ -327,7 +309,7 @@ function shiftMonth(d) {
 }
 
 document.addEventListener('click', (ev) => {
-  const t = ev.target.closest('[data-act],[data-day],[data-id],[data-filter]')
+  const t = ev.target.closest('[data-act],[data-day],[data-key],[data-filter]')
   if (!t) return
   if (t.dataset.act === 'close') { if (ev.target === t || t.tagName === 'BUTTON') closeModal(); return }
   if (t.dataset.filter) { state.show[t.dataset.filter] = !state.show[t.dataset.filter]; render(); return }
@@ -336,12 +318,11 @@ document.addEventListener('click', (ev) => {
     case 'next': shiftMonth(1); return render()
     case 'today': state.y = Number(today.slice(0, 4)); state.m = Number(today.slice(5, 7)); state.selected = today; return render()
     case 'new': return openForm()
-    case 'edit': return openForm(t.dataset.id)
-    case 'delete': return removeEvent(t.dataset.id)
-    case 'logout': // 로그아웃하면 인증이 사라져 기록이 실패하므로 전송을 (최대 1.5초) 기다린다
-      return Promise.race([logAccess('logout'), new Promise((r) => setTimeout(r, 1500))]).then(() => signOut(auth))
+    case 'edit': return openForm(t.dataset.key)
+    case 'delete': return removeEvent(t.dataset.key)
+    case 'logout': return signOut(auth)
   }
-  if (t.classList.contains('item')) return openDetail(t.dataset.id, t.dataset.day)
+  if (t.classList.contains('item')) return openDetail(t.dataset.key, t.dataset.day)
   if (t.classList.contains('cell')) {
     state.selected = t.dataset.day
     const [y, m] = t.dataset.day.split('-').map(Number)
@@ -355,15 +336,13 @@ document.addEventListener('submit', async (ev) => {
   if (ev.target.id === 'evform') return saveEvent(ev.target)
   if (ev.target.id === 'login') {
     const v = new FormData(ev.target)
-    state.loginBusy = true; state.loginError = ''; render()
     const email = String(v.get('email')).trim()
     state.loginEmail = email
+    state.loginBusy = true; state.loginError = ''; render()
     try {
       await signInWithEmailAndPassword(auth, email, String(v.get('password')))
-      logAccess('login')
       state.loginEmail = '' // 공용 PC 를 위해 로그아웃 후에는 이메일을 남기지 않는다
     } catch (e) {
-      logLoginFail(email, String(e.code || 'unknown'))
       state.loginError = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(e.code)
         ? '이메일 또는 비밀번호가 올바르지 않습니다.'
         : e.code === 'auth/too-many-requests' ? '시도 횟수가 많습니다. 잠시 후 다시 시도하십시오.'
@@ -373,13 +352,12 @@ document.addEventListener('submit', async (ev) => {
   }
 })
 
-// 종일 토글: 시각 입력과 알림 선택지 갱신
+// 종일·반복 토글: 입력칸 활성화 갱신
 document.addEventListener('change', (ev) => {
   const form = ev.target.closest('#evform')
-  if (!form || ev.target.name !== 'allDay') return
-  const all = form.allDay.checked
-  form.time.disabled = form.endTime.disabled = all
-  form.remind.innerHTML = remindOptions(all, Number(form.remind.value))
+  if (!form) return
+  if (ev.target.name === 'allDay') form.time.disabled = form.endTime.disabled = form.allDay.checked
+  if (ev.target.name === 'repeat') form.repeatUntil.disabled = !form.repeat.value
 })
 document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $modal.firstChild) closeModal() })
 addEventListener('online', () => { state.online = true; render() })
@@ -389,7 +367,7 @@ addEventListener('offline', () => { state.online = false; render() })
 if (!configMissing.length) {
   onAuthStateChanged(auth, async (user) => {
     unsubscribe(); closeModal()
-    state.user = null; state.profile = null; state.work = []; state.personal = []; state.dataError = ''
+    state.user = null; state.profile = null; state.intranet = []; state.mine = []; state.dataError = ''
     if (user) await startSession(user)
     state.ready = true
     render()

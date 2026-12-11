@@ -8,8 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test src/logic.test.js",
-    "emulators": "firebase emulators:start --only auth,firestore --project demo-eeumdot",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-schedule",
     "seed": "node scripts/seed.mjs",
+    "test:rules": "node scripts/rules-test.mjs",
     "dev:emu": "VITE_USE_EMULATOR=true vite"
   },
   "dependencies": {

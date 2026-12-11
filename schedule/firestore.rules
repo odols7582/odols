@@ -1,0 +1,45 @@
+rules_version = '2';
+// 일정관리 웹앱 전용 프로젝트의 규칙. 인트라넷(eeumdot)과 무관합니다.
+//  - members/{uid}: 사용 허용 목록(2명). 문서는 Firebase 콘솔/관리자 도구로만 만든다 (클라이언트는 쓸 수 없음)
+//  - events: 두 사람이 함께 관리하는 일정 (members 만 읽기·쓰기)
+//  - intranet: 인트라넷에서 보내 주는 읽기 전용 사본 (members 는 읽기만, 쓰기는 서버(Admin SDK)만)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function member() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid));
+    }
+
+    match /members/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /events/{id} {
+      function okEvent() {
+        let d = request.resource.data;
+        return d.title is string && d.title.size() > 0 && d.title.size() <= 100
+          && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.endDate is string && d.endDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.endDate >= d.date
+          && d.allDay is bool
+          && d.time is string && d.endTime is string
+          && d.location is string && d.location.size() <= 200
+          && d.memo is string && d.memo.size() <= 2000
+          && d.repeat in ['', 'week', 'month', 'year']
+          && d.repeatUntil is string
+          && d.createdBy is string && d.createdByName is string;
+      }
+      allow read: if member();
+      allow create: if member() && okEvent() && request.resource.data.createdBy == request.auth.uid;
+      allow update: if member() && okEvent()
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if member();
+    }
+
+    match /intranet/{id} {
+      allow read: if member();
+      allow write: if false;
+    }
+  }
+}
