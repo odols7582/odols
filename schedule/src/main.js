@@ -22,7 +22,7 @@ const state = {
   intranet: [], mine: [], loaded: { intranet: false, mine: false },
   y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)), selected: today,
   show: { intranet: true, app: true },
-  online: navigator.onLine, loginError: '', loginEmail: '', loginBusy: false, dataError: '',
+  online: navigator.onLine, menu: false, loginError: '', loginEmail: '', loginBusy: false, dataError: '',
 }
 let unsubs = []
 
@@ -99,9 +99,12 @@ const configScreen = () => `
     <p class="muted small">누락: ${configMissing.map(esc).join(', ')}</p>
   </div></div>`
 
+const ICON = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>`
+const brand = () => `<span class="brand"><span class="logo">${ICON}</span><b>일정관리</b></span>`
+
 const loginScreen = () => `
   <div class="center"><form class="card narrow" id="login">
-    <h1>일정관리</h1>
+    <div class="login-brand">${brand()}</div>
     <p class="muted">등록된 계정으로 로그인하십시오.</p>
     <label>이메일<input name="email" type="email" autocomplete="username" required value="${esc(state.loginEmail)}" ${state.loginEmail ? '' : 'autofocus'} /></label>
     <label>비밀번호<input name="password" type="password" autocomplete="current-password" required ${state.loginEmail ? 'autofocus' : ''} /></label>
@@ -113,32 +116,70 @@ const loginScreen = () => `
 function mainScreen() {
   const { y, m } = state
   const loading = !(state.loaded.intranet && state.loaded.mine) && !state.dataError
+  const initial = esc([...(state.profile.name || '?')][0])
+  const filterBtn = (key, label) =>
+    `<button class="filter ${key} ${state.show[key] ? 'on' : ''}" data-filter="${key}" aria-pressed="${state.show[key]}"><i></i>${label}</button>`
   return `
-  <header class="top">
-    <div class="nav">
-      <button class="icon" data-act="prev" aria-label="이전 달">‹</button>
-      <h1>${y}년 ${m}월</h1>
-      <button class="icon" data-act="next" aria-label="다음 달">›</button>
-      <button class="btn small" data-act="today">오늘</button>
+  <div class="shell">
+    <header class="topbar">
+      ${brand()}
+      <div class="topright">
+        ${state.online ? '' : '<span class="chip warn">오프라인</span>'}
+        ${loading ? '<span class="muted small sync">동기화 중…</span>' : ''}
+        <div class="menu-wrap">
+          <button class="avatar" data-act="menu" aria-haspopup="menu" aria-expanded="${state.menu}" aria-label="${esc(state.profile.name)} 메뉴">${initial}</button>
+          ${state.menu ? `<div class="menu" role="menu">
+            <div class="menu-name">${esc(state.profile.name)}</div>
+            <button role="menuitem" data-act="password">비밀번호 변경</button>
+            <button role="menuitem" data-act="logout">로그아웃</button>
+          </div>` : ''}
+        </div>
+      </div>
+    </header>
+    <div class="content">
+      <aside class="side" aria-label="사이드바">
+        <button class="write" data-act="new">＋ 일정쓰기</button>
+        ${miniCal()}
+        <div class="side-h">내 캘린더</div>
+        <button class="check-row intranet ${state.show.intranet ? 'on' : ''}" data-filter="intranet" aria-pressed="${state.show.intranet}"><i></i>인트라넷</button>
+        <button class="check-row app ${state.show.app ? 'on' : ''}" data-filter="app" aria-pressed="${state.show.app}"><i></i>우리 일정</button>
+      </aside>
+      <section class="main">
+        <div class="toolbar">
+          <button class="btn today" data-act="today">오늘</button>
+          <button class="icon" data-act="prev" aria-label="이전 달">‹</button>
+          <button class="icon" data-act="next" aria-label="다음 달">›</button>
+          <h1>${y}년 ${m}월</h1>
+        </div>
+        <div class="filters">${filterBtn('intranet', '인트라넷')}${filterBtn('app', '우리 일정')}</div>
+        ${state.dataError ? `<p class="banner err" role="alert">${esc(state.dataError)}</p>` : ''}
+        ${monthGrid()}
+      </section>
+      ${agenda()}
     </div>
-    <div class="who">
-      ${state.online ? '' : '<span class="chip warn">오프라인</span>'}
-      <span class="muted small">${esc(state.profile.name)}</span>
-      <button class="btn small" data-act="password">비밀번호 변경</button>
-      <button class="btn small" data-act="logout">로그아웃</button>
-    </div>
-  </header>
-  <div class="filters">
-    <button class="filter intranet ${state.show.intranet ? 'on' : ''}" data-filter="intranet" aria-pressed="${state.show.intranet}"><i></i>인트라넷</button>
-    <button class="filter app ${state.show.app ? 'on' : ''}" data-filter="app" aria-pressed="${state.show.app}"><i></i>우리 일정</button>
-    ${loading ? '<span class="muted small">동기화 중…</span>' : ''}
-  </div>
-  ${state.dataError ? `<p class="banner err" role="alert">${esc(state.dataError)}</p>` : ''}
-  <main class="layout">
-    ${monthGrid()}
-    ${agenda()}
-  </main>
-  <button class="fab" data-act="new" aria-label="일정 추가">＋</button>`
+    <button class="fab" data-act="new" aria-label="일정 추가">＋</button>
+  </div>`
+}
+
+// 좌측 미니 달력 (큰 화면에서만 보임). 일정이 있는 날은 점으로 표시
+function miniCal() {
+  const { y, m } = state
+  const first = ymdOf(y, m, 1)
+  const start = addDays(first, -weekdayOf(first))
+  const rows = Math.ceil((weekdayOf(first) + daysInMonth(y, m)) / 7)
+  const list = allEvents()
+  let cells = ''
+  for (let i = 0; i < rows * 7; i++) {
+    const day = addDays(start, i)
+    const dow = i % 7
+    const has = eventsOn(day, list).length > 0
+    cells += `<button class="mday ${day.slice(0, 7) !== first.slice(0, 7) ? 'out' : ''} ${day === today ? 'today' : ''} ${day === state.selected ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}"
+      data-day="${day}" aria-label="${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일">${Number(day.slice(8))}${has ? '<i></i>' : ''}</button>`
+  }
+  return `<div class="mini" aria-label="미니 달력">
+    <div class="mini-h"><button class="icon" data-act="prev" aria-label="이전 달">‹</button><b>${y}.${String(m).padStart(2, '0')}</b><button class="icon" data-act="next" aria-label="다음 달">›</button></div>
+    <div class="mini-dow">${WEEK.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
+    <div class="mini-grid">${cells}</div></div>`
 }
 
 function monthGrid() {
@@ -152,8 +193,11 @@ function monthGrid() {
     const day = addDays(start, i)
     const dow = i % 7
     const evs = eventsOn(day, list)
-    const chips = evs.slice(0, 3).map((e) => `<span class="ev ${e.source}">${esc(e.title)}</span>`).join('')
-    const more = evs.length > 3 ? `<span class="more">+${evs.length - 3}</span>` : ''
+    // 종일·여러 날 일정은 색 막대, 시간 일정은 점 + 제목 (달력 앱의 일반적인 표시)
+    const chips = evs.slice(0, 4).map((e) => (e.allDay || e.date !== e.endDate)
+      ? `<span class="ev bar ${e.source}">${esc(e.title)}</span>`
+      : `<span class="ev dot ${e.source}"><i></i>${esc(e.title)}</span>`).join('')
+    const more = evs.length > 4 ? `<span class="more">+${evs.length - 4}</span>` : ''
     const out = day.slice(0, 7) !== first.slice(0, 7)
     cells += `<button class="cell ${out ? 'out' : ''} ${day === today ? 'today' : ''} ${day === state.selected ? 'sel' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}"
       data-day="${day}" aria-label="${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일, 일정 ${evs.length}건">
@@ -352,6 +396,8 @@ function shiftMonth(d) {
 }
 
 document.addEventListener('click', (ev) => {
+  // 메뉴가 열려 있을 때 메뉴 밖을 누르면 닫는다
+  if (state.menu && !ev.target.closest('.menu-wrap')) { state.menu = false; render() }
   const t = ev.target.closest('[data-act],[data-day],[data-key],[data-filter]')
   if (!t) return
   if (t.dataset.act === 'close') { if (ev.target === t || t.tagName === 'BUTTON') closeModal(); return }
@@ -363,11 +409,12 @@ document.addEventListener('click', (ev) => {
     case 'new': return openForm()
     case 'edit': return openForm(t.dataset.key)
     case 'delete': return removeEvent(t.dataset.key)
-    case 'password': return openPasswordForm()
-    case 'logout': return signOut(auth)
+    case 'menu': state.menu = !state.menu; return render()
+    case 'password': state.menu = false; render(); return openPasswordForm()
+    case 'logout': state.menu = false; return signOut(auth)
   }
   if (t.classList.contains('item')) return openDetail(t.dataset.key, t.dataset.day)
-  if (t.classList.contains('cell')) {
+  if (t.classList.contains('cell') || t.classList.contains('mday')) {
     state.selected = t.dataset.day
     const [y, m] = t.dataset.day.split('-').map(Number)
     state.y = y; state.m = m
@@ -404,7 +451,11 @@ document.addEventListener('change', (ev) => {
   if (ev.target.name === 'allDay') form.time.disabled = form.endTime.disabled = form.allDay.checked
   if (ev.target.name === 'repeat') form.repeatUntil.disabled = !form.repeat.value
 })
-document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && $modal.firstChild) closeModal() })
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape') return
+  if ($modal.firstChild) closeModal()
+  else if (state.menu) { state.menu = false; render() }
+})
 addEventListener('online', () => { state.online = true; render() })
 addEventListener('offline', () => { state.online = false; render() })
 
