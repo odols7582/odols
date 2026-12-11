@@ -338,7 +338,8 @@ document.addEventListener('click', (ev) => {
     case 'new': return openForm()
     case 'edit': return openForm(t.dataset.id)
     case 'delete': return removeEvent(t.dataset.id)
-    case 'logout': logAccess('logout'); return signOut(auth)
+    case 'logout': // 로그아웃하면 인증이 사라져 기록이 실패하므로 전송을 (최대 1.5초) 기다린다
+      return Promise.race([logAccess('logout'), new Promise((r) => setTimeout(r, 1500))]).then(() => signOut(auth))
   }
   if (t.classList.contains('item')) return openDetail(t.dataset.id, t.dataset.day)
   if (t.classList.contains('cell')) {
