@@ -43,6 +43,6 @@ npm run build && firebase deploy --only hosting
 1. Firebase 콘솔 → 프로젝트 설정 → 내 앱 → **웹 앱 추가**로 받은 설정값을 `.env.local`(빌드 환경)에 입력
 2. API 키에 HTTP 리퍼러 제한이 있으면 새 사이트 주소 추가 (콘솔 확인)
 3. 승인된 도메인에 새 사이트 주소 추가 (Authentication → 설정)
-4. `logAccess`/`logActivity` 요청 형식 확인 후 `VITE_ENABLE_AUDIT=true` (기본 꺼짐, `src/audit.js` 의 `action` 값은 추정)
+4. 접속·작업 기록(`logAccess`/`logActivity`)은 형식이 확정되어 운영에서 기본 켜짐. 접속 기록의 사유 칸에 "일정관리 웹앱"으로 표시되는지 시험 계정 로그인 후 관리자 화면에서 확인
 5. 시험용 직원 계정(관리자 아님)으로 운영 확인: 제목에 `[시험]`, 개인 일정만, 끝나면 삭제·계정 중지
 6. 아이콘(PWA)은 아직 없음 — `public/` 에 추가 후 `manifest.webmanifest` 에 등록

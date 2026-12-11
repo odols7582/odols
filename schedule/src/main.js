@@ -5,7 +5,7 @@ import {
   doc, getDoc, collection, query, where, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp,
 } from 'firebase/firestore'
 import { auth, db, configMissing, USE_EMULATOR } from './firebase.js'
-import { logAccess, logActivity } from './audit.js'
+import { logAccess, logLoginFail, logActivity } from './audit.js'
 import {
   addDays, eventsOn, viewOn, todayKST, ymdOf, weekdayOf, daysInMonth, remindAtOf, lockReason, validate,
   REMIND_TIMED, REMIND_ALLDAY,
@@ -22,7 +22,7 @@ const state = {
   work: [], personal: [], loaded: { work: false, personal: false },
   y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)), selected: today,
   show: { 업무: true, 개인: true },
-  online: navigator.onLine, loginError: '', loginBusy: false, dataError: '',
+  online: navigator.onLine, loginError: '', loginEmail: '', loginBusy: false, dataError: '',
 }
 let unsubs = []
 
@@ -106,8 +106,8 @@ const loginScreen = () => `
   <div class="center"><form class="card narrow" id="login">
     <h1>일정관리</h1>
     <p class="muted">인트라넷 계정으로 로그인하십시오.</p>
-    <label>이메일<input name="email" type="email" autocomplete="username" required autofocus /></label>
-    <label>비밀번호<input name="password" type="password" autocomplete="current-password" required /></label>
+    <label>이메일<input name="email" type="email" autocomplete="username" required value="${esc(state.loginEmail)}" ${state.loginEmail ? '' : 'autofocus'} /></label>
+    <label>비밀번호<input name="password" type="password" autocomplete="current-password" required ${state.loginEmail ? 'autofocus' : ''} /></label>
     ${state.loginError ? `<p class="err" role="alert">${esc(state.loginError)}</p>` : ''}
     <button class="btn primary block" ${state.loginBusy ? 'disabled' : ''}>${state.loginBusy ? '로그인 중…' : '로그인'}</button>
     ${USE_EMULATOR ? '<p class="muted small">에뮬레이터 모드</p>' : ''}
@@ -356,10 +356,14 @@ document.addEventListener('submit', async (ev) => {
   if (ev.target.id === 'login') {
     const v = new FormData(ev.target)
     state.loginBusy = true; state.loginError = ''; render()
+    const email = String(v.get('email')).trim()
+    state.loginEmail = email
     try {
-      await signInWithEmailAndPassword(auth, String(v.get('email')).trim(), String(v.get('password')))
+      await signInWithEmailAndPassword(auth, email, String(v.get('password')))
       logAccess('login')
+      state.loginEmail = '' // 공용 PC 를 위해 로그아웃 후에는 이메일을 남기지 않는다
     } catch (e) {
+      logLoginFail(email, String(e.code || 'unknown'))
       state.loginError = ['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(e.code)
         ? '이메일 또는 비밀번호가 올바르지 않습니다.'
         : e.code === 'auth/too-many-requests' ? '시도 횟수가 많습니다. 잠시 후 다시 시도하십시오.'
