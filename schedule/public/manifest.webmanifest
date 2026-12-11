@@ -1,0 +1,9 @@
+{
+  "name": "일정관리",
+  "short_name": "일정",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "lang": "ko"
+}

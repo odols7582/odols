@@ -1,0 +1,23 @@
+{
+  "name": "schedule-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test src/logic.test.js",
+    "emulators": "firebase emulators:start --only auth,firestore --project demo-eeumdot",
+    "seed": "node scripts/seed.mjs",
+    "dev:emu": "VITE_USE_EMULATOR=true vite"
+  },
+  "dependencies": {
+    "firebase": "^13.5.0",
+    "pretendard": "^1.3.9"
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.39.0",
+    "vite": "^8.4.2"
+  }
+}
