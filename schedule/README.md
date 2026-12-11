@@ -50,13 +50,17 @@ npm run test:rules           # 보안 규칙 시험 (에뮬레이터 필요)
 
 ## 새 Firebase 프로젝트 준비와 배포
 
-1. Firebase 콘솔에서 **새 프로젝트**를 만듭니다(인트라넷 `eeumdot`, 가계부 프로젝트와 분리).
-2. 빌드 → Authentication → 이메일/비밀번호 사용 설정, 사용자 2명 추가(콘솔에서 직접). 가능하면 설정의 "사용자 가입 허용"은 끕니다.
-3. 빌드 → Firestore 데이터베이스 생성(asia-northeast3 권장).
-4. Firestore에 `members/{사용자 uid}` 문서를 2개 만들고 필드 `name`(표시 이름)을 넣습니다. **이 문서가 없는 계정은 사용할 수 없습니다.**
-5. 프로젝트 설정 → 내 앱 → 웹 앱 추가 → 설정값을 `.env.local` 에 입력, `.firebaserc` 의 프로젝트 ID 교체.
-6. `npm run build && firebase deploy --only firestore:rules,hosting`
-7. 인트라넷 쪽 사본 전송 함수를 연결합니다(위 규격).
+순서가 중요합니다. 특히 **데이터베이스를 먼저 만들고 규칙을 배포**해야 합니다. 규칙 배포가 먼저면 Firestore가 자동으로 미국(nam5)에 만들어지고, 위치는 나중에 바꿀 수 없습니다.
+
+1. **프로젝트 생성**: `firebase projects:create <프로젝트ID> --display-name "Schedule"` (표시 이름은 영문. 한글은 오류가 납니다). 인트라넷·가계부 프로젝트와 분리합니다.
+2. **Firestore 먼저 생성**: `firebase firestore:databases:create "(default)" --location asia-northeast3 --project <프로젝트ID>`
+3. **Authentication**: 이메일/비밀번호 로그인을 켭니다. 콘솔 → Authentication → 설정 → 사용자 작업에서 **가입 허용을 끕니다**(CLI로는 불가).
+4. **사용자 2명 생성**: 비밀번호 없이 만들고 비밀번호 재설정 메일로 각자 정하게 합니다.
+5. **허용 목록**: Firestore에 `members/{사용자 uid}` 문서를 2개 만들고 필드 `name`(표시 이름)을 넣습니다. **이 문서가 없는 계정은 사용할 수 없습니다.**
+6. **웹 앱 설정**: `firebase apps:create web "Schedule Web" --project <프로젝트ID>` → `firebase apps:sdkconfig web <앱ID> --project <프로젝트ID>` 의 값을 `.env.local` 에 입력합니다.
+7. **프로젝트 ID**: `.firebaserc` 의 자리표시자를 프로젝트 ID로 **로컬에서만** 바꿉니다. 이 저장소는 공개이므로 변경분을 커밋하지 않습니다(`git update-index --skip-worktree .firebaserc` 로 실수 커밋을 막을 수 있습니다).
+8. **배포**: `npm run build && firebase deploy --only firestore:rules,hosting --project <프로젝트ID>`
+9. 인트라넷 쪽 사본 전송 함수를 연결합니다(위 규격).
 
 `.firebaserc` 의 기본값은 의도적으로 자리표시자입니다. 다른 프로젝트(인트라넷 등)에 잘못 배포되지 않게 하려는 것입니다.
 
